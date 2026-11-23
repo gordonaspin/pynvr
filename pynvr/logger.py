@@ -81,7 +81,7 @@ def setup_logging(config_path: Path) -> Path:
 
     sys.excepthook = handle_unhandled_exception
     threading.excepthook = handle_thread_exception
-    getLogger().info("logging configured", extra={"camera": "B1"})
+    getLogger().info("logging configured at path: %s", folder_path)
 
     return folder_path
 

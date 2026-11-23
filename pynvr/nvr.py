@@ -6,11 +6,12 @@ import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import timedelta
+from datetime import datetime, timedelta
 from logging import getLogger
 from pathlib import Path
 from threading import Event
 
+from pynvr.api.types import RecordingEvent
 from pynvr.camera.camera import Camera
 from pynvr.config.config import SystemConfig, CameraConfig, Resolution
 from pynvr.constants import TS_FILE_RING_SECONDS
@@ -19,7 +20,7 @@ from pynvr.processor import FrameProcessor
 from pynvr.reader import Reader, FrameReader
 from pynvr.recorder import FrameRecorderFactory
 from pynvr.thread_safe import ThreadSafeList
-from pynvr.api.types import RecordingEvent
+from pynvr.utils import make_readable_ts
 
 logger = getLogger("pynvr")
 
@@ -31,6 +32,7 @@ class NVR:
     def __init__(self, system_config: SystemConfig):
 
         self.stop_event: Event = Event()
+        self.system_config: SystemConfig = system_config
 
         self.cameras: dict[str, Camera] = {}
         self.frame_readers: dict[str, Reader] = {}
@@ -171,6 +173,22 @@ class NVR:
     def add_recording(self, metadata_file: Path):
         """ called by recorders to add a new recording """
         self.recordings.append(self._load_event(metadata_file=metadata_file))
+
+        cutoff = ( datetime.now().timestamp()
+                  - self.system_config.keep_recordings_timedelta.total_seconds())
+
+        #pylint: disable=protected-access
+        with self.recordings._lock:
+            lst = self.recordings._list
+
+            idx = 0
+            while idx < len(lst) and lst[idx].start_time < cutoff:
+                idx += 1
+
+            if idx:
+                del lst[:idx]
+                logger.debug(f"removed {idx} recordings older than " +
+                             f"{make_readable_ts(cutoff)} from recordings list")
 
     def _load_event(self, metadata_file: Path) -> RecordingEvent:
         recording_event = None
