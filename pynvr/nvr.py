@@ -2,7 +2,6 @@
 NVR is the controlling coordinator of readers and processors
 """
 import glob
-import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,6 +9,8 @@ from datetime import datetime, timedelta
 from logging import getLogger
 from pathlib import Path
 from threading import Event
+
+from pydantic import ValidationError
 
 from pynvr.api.types import RecordingEvent
 from pynvr.camera.camera import Camera
@@ -187,29 +188,20 @@ class NVR:
 
             if idx:
                 del lst[:idx]
-                logger.debug(f"removed {idx} recordings older than " +
+                logger.debug(f"removed {idx} recording{'' if idx == 1 else 's'} older than " +
                              f"{make_readable_ts(cutoff)} from recordings list")
 
     def _load_event(self, metadata_file: Path) -> RecordingEvent:
         recording_event = None
 
-        with open(metadata_file, "r", encoding="utf-8") as fp:
-            try:
-                event = json.load(fp)
-                recording_event = RecordingEvent(
-                    camera=event["camera"],
-                    tags=event["tags"],
-                    media_filename=event["media_filename"],
-                    start_time=event["start_time"],
-                    end_time=event["end_time"],
-                    start_fmt=event["start_fmt"],
-                    end_fmt=event["end_fmt"],
-                    metadata_filename=event["metadata_filename"],
-                    recorder_type=event["recorder_type"])
+        try:
+            json_data = Path(metadata_file).read_text(encoding="utf-8")
+            recording_event = RecordingEvent.model_validate_json(json_data)
 
-            except json.JSONDecodeError:
-                logger.warning(f"invalid JSON in file {metadata_file}, deleting the file")
-                os.remove(metadata_file)
+        except ValidationError:
+            logger.warning(f"invalid JSON in file {metadata_file}, deleting the file")
+            os.remove(metadata_file)
+
         return recording_event
 
     def _load_events(self):

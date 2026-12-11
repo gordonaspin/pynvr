@@ -57,48 +57,38 @@ pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 SESSIONS = {}  # session_id -> username
 
+PUBLIC_PREFIXES = ("/login", "/_app", "/mosaic", "/static", "/assets")
+
 class AuthStaticFiles(StaticFiles):
-    """
-    Custom StaticFiles class that checks for a valid session cookie before serving files.
-    """
+    """Custom StaticFiles class that checks for a valid session cookie before serving files."""
+
     async def __call__(self, scope, receive, send):
         path = scope["path"]
 
-        # Always allow login page and its assets
-        if path.startswith("/login"):
-            return await super().__call__(scope, receive, send)
-
-        # Allow SvelteKit build assets
-        if path.startswith("/_app"):
-            return await super().__call__(scope, receive, send)
-
-        # Allow mosaic.js and related scripts
-        if path.startswith("/mosaic") or path.endswith(".js"):
-            return await super().__call__(scope, receive, send)
-
-        # Allow static assets
-        if path.startswith("/static") or path.startswith("/assets"):
-            return await super().__call__(scope, receive, send)
+        if path.startswith(PUBLIC_PREFIXES) or path.endswith(".js"):
+            await super().__call__(scope, receive, send)
+            return
 
         # Check session cookie
-        cookie_header = None
-        for k, v in scope["headers"]:
-            if k == b"cookie":
-                cookie_header = v.decode()
-                break
+        cookie_header = next(
+            (v.decode() for k, v in scope["headers"] if k == b"cookie"),
+            None,
+        )
 
         session_id = None
         if cookie_header:
             for part in cookie_header.split(";"):
                 if "session_id=" in part:
-                    session_id = part.split("=")[1].strip()
+                    session_id = part.split("=", 1)[1].strip()
+                    break
 
         if session_id not in SESSIONS:
             response = Response(status_code=302, headers={"Location": "/login"})
             await response(scope, receive, send)
             return
 
-        return await super().__call__(scope, receive, send)
+        await super().__call__(scope, receive, send)
+
 
 def require_user(session_id: str | None = Cookie(None)):
     """Require a valid session cookie for all protected routes."""
@@ -117,6 +107,7 @@ def create_app(system_config: SystemConfig, nvr: NVR):
     Create and configure the FastAPI application.
     """
     app = FastAPI()
+    app.state.peer_connections = set()
 
     app.add_middleware(
         CORSMiddleware,
@@ -178,7 +169,17 @@ def create_app(system_config: SystemConfig, nvr: NVR):
         name = data.get("name")
         offer = RTCSessionDescription(sdp=data["sdp"], type=data["type"])
         pc = RTCPeerConnection()
+        app.state.peer_connections.add(pc)
 
+        @pc.on("connectionstatechange")
+        async def on_connectionstatechange():
+            logger.debug(f"connectionState = {pc.connectionState}")
+
+        @pc.on("iceconnectionstatechange")
+        async def on_iceconnectionstatechange():
+            logger.debug(f"iceConnectionState = {pc.iceConnectionState}")
+
+        logger.info(f"Received WebRTC offer for {mode} mode, camera: {name}")
         if mode == "mosaic":
             cameras = [camera for camera in nvr.cameras.values() if camera.camera_info.enabled]
             track = MosaicTrack(cameras, system_config.mosaic)

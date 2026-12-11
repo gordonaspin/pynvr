@@ -17,13 +17,13 @@ Clone the repo
 ```bash
 git clone http://github.com/gordonaspin/pynyr.git
 ```
+Install the python build and pylint modules
+```bash
+pip install build pylint
+```
 Install the required python libraries
 ```bash
-pip install -r requirements.txt
-```
-Install the python build module
-```bash
-pip install build
+pip install .
 ```
 Install nodejs and npm, if needed
 ```bash
@@ -50,6 +50,10 @@ npm run build
 Install external dependencies
 ```bash
 sudo apt install ffmpeg
+```
+Alternatively you can build everything using the script
+```bash
+./build.all.sh
 ```
 ## Usage - Command line options
 
@@ -174,8 +178,6 @@ Some configuration items are UI-accessible as commented here.
         ...
     }
 }
-
-
 
 ```
 ### Detailed usage

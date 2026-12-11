@@ -22,10 +22,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 # 4. Install stable dependencies (Crucial: Copy ONLY requirements)
 WORKDIR /build
-COPY requirements.txt .
+COPY pyproject.toml .
+COPY README.md .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements.txt && \
-    pip install secretstorage jeepney cryptography
+    pip install build secretstorage jeepney cryptography 
 
 
 # ==========================================

@@ -1,6 +1,6 @@
 [project]
 name = "pynvr"
-version = "2.0.2"
+version = "2.0.3"
 description = "pynvr is a NVR used to record events from cameras"
 authors = [{ name = "Gordon Aspin", email = "gordon.aspin@gmail.com" }]
 requires-python = ">=3.12"
@@ -8,17 +8,20 @@ readme = "README.md"
 license = "MIT"
 
 dependencies = [
-    "click==8.4.1",
-    "opencv-contrib-python-headless==4.13.0.92",
-    "scikit-image==0.26.0",
-    "ultralytics==8.4.66",
-    "ultralytics-thop==2.0.20",
-    "aiortc==1.14.0",
-    "fastapi==0.136.3",
-    "bcrypt==4.3.0",
-    "passlib==1.7.4",
-    "uvicorn==0.49.0",
-    "keyring==25.7.0",
+    "click>=8.4.1",
+    "opencv-contrib-python-headless>=4.13.0.92",
+    "scikit-image>=0.26.0",
+    "ultralytics>=8.4.66",
+    "ultralytics-platform>=0.2.1",
+    "ultralytics-thop>=2.0.20",
+    "fastapi>=0.136.3",
+    "aiortc>=1.17.1",
+    "bcrypt>=4.3.0",
+    "passlib>=1.7.4",
+    "uvicorn>=0.49.0",
+    "keyring>=25.7.0",
+    "build>=1.6.1",
+    "pylint>=4.2.0",
 ]
 
 [project.scripts]
