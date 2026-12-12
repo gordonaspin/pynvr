@@ -12,7 +12,7 @@
   "disable_existing_loggers": true,
   "formatters": {
     "production": {
-      "format": "%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
+      "format": "%(asctime)s.%(msecs)03d %(name)s %(levelname)s %(message)s",
       "datefmt": "%Y-%m-%d %H:%M:%S"
     },
     "detailed": {
@@ -44,7 +44,7 @@
       "class": "logging.handlers.RotatingFileHandler",
       "level": "DEBUG",
       "formatter": "json_formatter",
-      "filename": "/var/log/pynvr.log",
+      "filename": "/var/log/pynvr/pynvr.log",
       "maxBytes": 10000000,
       "backupCount": 3,
       "filters": ["KeywordFilter"]

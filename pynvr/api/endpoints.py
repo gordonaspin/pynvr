@@ -57,7 +57,8 @@ pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 SESSIONS = {}  # session_id -> username
 
-PUBLIC_PREFIXES = ("/login", "/_app", "/mosaic", "/static", "/assets")
+#PUBLIC_PREFIXES = ("/login", "/_app", "/static", "/assets")
+PUBLIC_PREFIXES = ("/_app",)
 
 class AuthStaticFiles(StaticFiles):
     """Custom StaticFiles class that checks for a valid session cookie before serving files."""
@@ -170,22 +171,33 @@ def create_app(system_config: SystemConfig, nvr: NVR):
         offer = RTCSessionDescription(sdp=data["sdp"], type=data["type"])
         pc = RTCPeerConnection()
         app.state.peer_connections.add(pc)
+        forwarded_for = request.headers.get("x-forwarded-for")
+        if forwarded_for:
+            http_client_ip = forwarded_for.split(",")[0].strip()
+        else:
+            http_client_ip = request.client.host
+        logger.info(f"web client {http_client_ip} connected to WebRTC")
 
         @pc.on("connectionstatechange")
         async def on_connectionstatechange():
-            logger.debug(f"connectionState = {pc.connectionState}")
+            logger.debug(f"web client {http_client_ip} State = {pc.connectionState}")
 
         @pc.on("iceconnectionstatechange")
         async def on_iceconnectionstatechange():
-            logger.debug(f"iceConnectionState = {pc.iceConnectionState}")
+            logger.debug(f"web client {http_client_ip} iceState = {pc.iceConnectionState}")
 
-        logger.info(f"Received WebRTC offer for {mode} mode, camera: {name}")
-        if mode == "mosaic":
-            cameras = [camera for camera in nvr.cameras.values() if camera.camera_info.enabled]
-            track = MosaicTrack(cameras, system_config.mosaic)
-        else:
-            camera = nvr.cameras[name]
-            track = CameraTrack(camera)
+        match mode:
+            case "mosaic":
+                cameras = [camera for camera in nvr.cameras.values() if camera.camera_info.enabled]
+                track = MosaicTrack(cameras, system_config.mosaic)
+                logger.info("Received WebRTC offer for mosaic")
+            case "focus":
+                camera = nvr.cameras[name]
+                track = CameraTrack(camera)
+                logger.info(f"Received WebRTC offer for camera {name}")
+            case _:
+                logger.warning(f"Received WebRTC offer for unknown mode '{mode}', camera: {name}")
+                return None
 
         pc.addTrack(track)
         await pc.setRemoteDescription(offer)
