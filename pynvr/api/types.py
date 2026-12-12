@@ -92,15 +92,18 @@ class RecordingEvent(BaseModel):
     """
     Represents a recording event.
     """
+    recorder_type: str
     camera: str
     tags: dict[str, list[str]]
-    media_filename: Path
+
     start_time: float
-    end_time: float | None
     start_fmt: str
+
+    end_time: float | None
     end_fmt: str | None
+
+    media_filename: Path
     metadata_filename: Path
-    recorder_type: str
 
 class EventsResponse(BaseModel):
     """

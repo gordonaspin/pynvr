@@ -19,7 +19,7 @@ from pynvr.constants import TS_FILE_RING_SECONDS
 from pynvr.file_cleaner import FileCleaner
 from pynvr.processor import FrameProcessor
 from pynvr.reader import Reader, FrameReader
-from pynvr.recorder import FrameRecorderFactory
+from pynvr.recorder_factory import FrameRecorderFactory
 from pynvr.thread_safe import ThreadSafeList
 from pynvr.utils import make_readable_ts
 
@@ -80,7 +80,7 @@ class NVR:
                 reader=reader,
                 recorder=FrameRecorderFactory.create(
                     camera=camera,
-                    recorder_name=camera_config.recorder,
+                    recorder_class=camera_config.recorder,
                     stop_event=self.stop_event,
                     add_recording_callback=self.add_recording,
                     recorder_config=system_config.processor.recorder,
