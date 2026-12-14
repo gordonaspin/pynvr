@@ -181,7 +181,7 @@ class FrameRecorder:
         logger.debug("FrameRecorder started")
 
     def _get_extra_metadata(self) -> BaseModel | None:
-        return BaseModel()
+        return None
 
     def _finalize_files(self):
         self._finalize_media_file()
@@ -249,4 +249,4 @@ class FrameRecorder:
                 )
             )
 
-        self.recording_event.extra_metadata = self._get_extra_metadata()
+        self.recording_event.extra_metadata = self._get_extra_metadata() # pylint: disable=assignment-from-none
