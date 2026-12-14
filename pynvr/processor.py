@@ -24,7 +24,7 @@ from pynvr.constants import StreamingState, KNUTH_MULTIPLIER
 from pynvr.camera.camera import Camera
 from pynvr.config.config import ProcessorConfig, ModelConfig
 from pynvr.debug_panel import draw_debug_panels
-from pynvr.recorder import FrameRecorder
+from pynvr.recorder.recorder import FrameRecorder
 from pynvr.reader import Reader
 from pynvr.utils import (
     tags_to_str,

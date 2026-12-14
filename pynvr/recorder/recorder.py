@@ -3,24 +3,24 @@ Frame recorder classes for handling video recording from cameras.
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
 import threading
 import time
 import uuid
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import timedelta
 from logging import getLogger
 from pathlib import Path
 from threading import Event
-from urllib.parse import quote
 
 import cv2
+from pydantic import BaseModel
 
+from pynvr.api.types import RecordingEvent
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
 from pynvr.utils import make_readable_ts, make_ts_string, tags_to_str, RollingAverage
@@ -54,23 +54,10 @@ class FrameRecorder:
         self.event: threading.Event = threading.Event()
         self.lock: threading.Lock = threading.Lock()
         self.thread: threading.Thread | None = None
-        self.duration_seconds: float = 0
-        self.formatted_duration: str = "0:00:00"
         self.temporary_media_filename: Path = None
         self.temporary_log_filename: Path = None
-        self.list_filename: Path = None
 
-        self.final_fps: int = None
-        self.final_tags: dict | None = None
-        self.final_tags_str: str = None
-        self.final_timestamp_tags_str: str = None
-        self.final_start_time: float | None = None
-        self.final_end_time: float | None = None
-        self.final_media_filename: Path = None
-        self.final_log_filename: Path = None
-        self.final_metadata_filename: Path = None
-        self.final_timestamp_name_tags: str = None
-        self.final_motion: dict | None = None
+        self.recording_event: RecordingEvent = RecordingEvent()
 
         self.fps: RollingAverage = RollingAverage()
 
@@ -86,24 +73,34 @@ class FrameRecorder:
         if not self._can_start():
             return
 
-        start: float = self.camera.recording_state.recording_start_time
-        self.final_start_time: float = start - self.recorder_config.pre_duration
-        timestamp_str: str = make_ts_string(self.final_start_time)
-        self.final_fps: int = self.fps.as_int()
-        self.final_tags: dict = deepcopy(self.camera.motion.active_objects_dict)
-        self.final_motion: dict = self.camera.motion.to_dict()
-        self.final_tags_str: str = tags_to_str(self.final_tags)
-        self.final_timestamp_tags_str: str = timestamp_str + \
-            "_" + self.camera.camera_info.name + "_" + self.final_tags_str
-        self.final_media_filename = Path(
+        start_time: float = (
+            self.camera.recording_state.recording_start_time -
+            self.recorder_config.pre_duration
+        )
+        timestamp_str: str = make_ts_string(start_time)
+        tags: defaultdict[str, set] = deepcopy(self.camera.motion.active_objects_dict)
+        timestamp_camera_tags_str: str = (
+            timestamp_str + "_" +
+            self.camera.camera_info.name + "_" +
+            tags_to_str(tags)
+        )
+
+        # Use RecordingEvent to store metadata about the recording
+        self.recording_event.start_time = start_time
+        self.recording_event.recorder_type = self.name
+        self.recording_event.camera = self.camera.camera_info.name
+        self.recording_event.fps = self.fps.as_int()
+        self.recording_event.tags = tags
+        self.recording_event.media_filename = Path(
             self.camera.camera_info.recordings_dir,
-            self.final_timestamp_tags_str + ".mp4")
-        self.final_metadata_filename = Path(
+            timestamp_camera_tags_str + ".mp4")
+        self.recording_event.metadata_filename = Path(
             self.camera.camera_info.metadata_dir,
-            self.final_timestamp_tags_str + ".json")
-        self.final_log_filename = Path(
+            timestamp_camera_tags_str + ".json")
+        self.recording_event.log_filename = Path(
             self.camera.camera_info.logs_dir,
-            self.final_timestamp_tags_str + ".log")
+            timestamp_camera_tags_str + ".log")
+        self.recording_event.motion = self.camera.motion.to_dict()
 
         #pylint: disable=consider-using-with
         self.temporary_media_filename: Path  = Path(tempfile.NamedTemporaryFile(
@@ -146,7 +143,8 @@ class FrameRecorder:
         """Signals the recording to stop. Main thread can keep running."""
         self.event.set()
 
-        self.final_end_time = time.time()
+        end_time: float = time.time()
+        self.recording_event.end_time = end_time
 
         # We join the thread to guarantee the file is written and safe on disk
         if self.thread:
@@ -182,43 +180,47 @@ class FrameRecorder:
         self.thread.start()
         logger.debug("FrameRecorder started")
 
-    def _get_additional_metadata(self):
-        return {}
+    def _get_extra_metadata(self) -> BaseModel | None:
+        return BaseModel()
 
     def _finalize_files(self):
         self._finalize_media_file()
         self._finalize_log_file()
 
-        cap = cv2.VideoCapture(self.final_media_filename)
+        cap = cv2.VideoCapture(self.recording_event.media_filename)
+        #cap = cv2.VideoCapture(self.final_media_filename)
         fps = cap.get(cv2.CAP_PROP_FPS)
         if fps <= 0:
             fps = int(self.fps.as_int())
 
         frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
         cap.release()
-        self.duration_seconds = 0.0
+        self.recording_event.duration_time = 0.0
         if frame_count and fps:
-            self.duration_seconds = frame_count / fps
+            self.recording_event.duration_time = frame_count / fps
 
-        self.formatted_duration = str(timedelta(seconds=int(self.duration_seconds)))
-
-        metadata = self._create_metadata()
+        self._create_metadata()
 
         pre = self.recorder_config.pre_duration
         post = self.recorder_config.post_duration
-        if self.duration_seconds < (pre + post) * 5 / 6:
-            logger.info(f"auto-deleted {self.duration_seconds:.2f}s {self.final_media_filename}")
-            os.remove(self.final_media_filename)
+        if self.recording_event.duration_time < (pre + post) * 5 / 6:
+            logger.info(
+                f"auto-deleted {self.recording_event.duration_time:.2f}s" +
+                f" {self.recording_event.media_filename}")
+            os.remove(self.recording_event.media_filename)
         else:
-            with open(self.final_metadata_filename, "w", encoding="utf-8") as f:
-                json.dump(metadata, f, default=lambda o: o.__dict__, indent=4)
+            json_file = Path(self.recording_event.metadata_filename)
+            json_file.write_text(self.recording_event.model_dump_json(indent=2), encoding="utf-8")
 
-            if self.duration_seconds <= 0.0:
-                logger.error(f"recording broken {self.formatted_duration}")
+            if self.recording_event.duration_time <= 0.0:
+                logger.error(
+                    "recording broken " +
+                    str(timedelta(seconds=int(self.recording_event.duration_time)))
+                    + " " + str(self.recording_event.media_filename))
 
             else:
                 self.report_complete()
-                self.add_recording_callback(self.final_metadata_filename)
+                self.add_recording_callback(self.recording_event.metadata_filename)
 
     def report_complete(self):
         """Override this method in subclasses to report that the recording is complete."""
@@ -226,36 +228,25 @@ class FrameRecorder:
             self.name + " " +
             self.camera.camera_info.name +
             " recording available "
-            + self.formatted_duration,
+            + str(timedelta(seconds=int(self.recording_event.duration_time))),
             extra = {
                 "recording": True,
-                "file_path": self.final_metadata_filename
+                "file_path": self.recording_event.metadata_filename
             })
 
     def _finalize_media_file(self):
-        shutil.move(self.temporary_media_filename, self.final_media_filename)
+        shutil.move(self.temporary_media_filename, self.recording_event.media_filename)
 
     def _finalize_log_file(self):
-        shutil.move(self.temporary_log_filename, self.final_log_filename)
+        shutil.move(self.temporary_log_filename, self.recording_event.log_filename)
 
     def _create_metadata(self):
-        # Convert to a standard dict and sets to lists
-        serializable_tags = {k: list(v) for k, v in self.final_tags.items()}
+        self.recording_event.start_fmt = make_readable_ts(self.recording_event.start_time)
+        self.recording_event.end_fmt = make_readable_ts(self.recording_event.end_time)
+        self.recording_event.duration_fmt = str(
+            timedelta(
+                seconds=int(self.recording_event.duration_time)
+                )
+            )
 
-        json_data = {
-            "camera": self.camera.camera_info.name,
-            "fps": self.final_fps,
-            "tags": serializable_tags,
-            "media_filename": quote(str(self.final_media_filename)),
-            "log_filename": quote(str(self.final_log_filename)),
-            "start_time": self.final_start_time,
-            "end_time": self.final_end_time,
-            "duration": self.duration_seconds,
-            "duration_fmt": self.formatted_duration,
-            "start_fmt": make_readable_ts(self.final_start_time),
-            "end_fmt": make_readable_ts(self.final_end_time),
-            "metadata_filename": quote(str(self.final_metadata_filename)),
-            "recorder_type": self.name,
-            "motion": self.final_motion
-        }
-        return json_data | self._get_additional_metadata()
+        self.recording_event.extra_metadata = self._get_extra_metadata()

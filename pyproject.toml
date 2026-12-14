@@ -38,6 +38,7 @@ exclude = ["logs*", "recordings*", "frontend*"]
 
 [tool.pylint]
 disable = [
+    "duplicate-code",
     "import-error",
     "logging-not-lazy",
     "logging-fstring-interpolation",

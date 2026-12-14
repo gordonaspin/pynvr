@@ -273,7 +273,7 @@ class FrameReader(Reader):
         #pylint: disable=consider-using-with
         self.log_file = open(self.log_filename, "a", encoding="utf-8", buffering=1)
         for item in ffmpeg_cmd:
-            if item.startswith("-"):
+            if str(item).startswith("-"):
                 self.log_file.write("\n")
             self.log_file.write(f"{item} ")
         self.log_file.write(
@@ -288,7 +288,7 @@ class FrameReader(Reader):
                 logger.debug(
                     self.camera.camera_info.name +
                     " running " +
-                    " ".join(ffmpeg_cmd)
+                    " ".join(map(str, ffmpeg_cmd))
                 )
                 process = subprocess.Popen(
                     ffmpeg_cmd,
@@ -311,7 +311,7 @@ class FrameReader(Reader):
                 logger.debug(
                     self.camera.camera_info.name +
                     " running " +
-                    " ".join(ffmpeg_cmd)
+                    " ".join(map(str, ffmpeg_cmd))
                 )
                 process = subprocess.Popen(
                     ffmpeg_cmd,

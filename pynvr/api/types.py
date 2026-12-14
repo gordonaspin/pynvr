@@ -3,10 +3,12 @@
     These are Pydantic models that define the structure
     of the data returned by the API endpoints.
 """
+from collections import defaultdict
 from pathlib import Path
-from typing import Literal, Union
+from typing import Any, Literal, Union
+
 from annotated_types import Ge, Le, MultipleOf
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, SerializeAsAny, ValidationInfo, model_validator
 
 class ConfigValue(BaseModel):
     """ Class representing a configuration slider """
@@ -92,18 +94,43 @@ class RecordingEvent(BaseModel):
     """
     Represents a recording event.
     """
-    recorder_type: str
-    camera: str
-    tags: dict[str, list[str]]
+    # 1. Allow extra fields by default (when initializing & saving)
+    model_config = ConfigDict(extra="allow")
 
-    start_time: float
-    start_fmt: str
+    start_time: float | None = None
+    recorder_type: str | None = None
+    camera: str | None = None
+    fps: int | None = None
+    tags: defaultdict[str, set] | None = None
 
-    end_time: float | None
-    end_fmt: str | None
+    media_filename: Path | None = None
+    metadata_filename: Path | None = None
+    log_filename: Path | None = None
 
-    media_filename: Path
-    metadata_filename: Path
+    end_time: float | None = None
+    duration_time: float | None = None
+
+    start_fmt: str | None = None
+    end_fmt: str | None = None
+    duration_fmt: str | None = None
+
+    motion: dict | None = None
+    extra_metadata: SerializeAsAny[BaseModel] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_extra_metadata_on_load(cls, data: Any, info: ValidationInfo) -> Any:
+        """ Ignore extra_metadata when loading from JSON """
+        # When loading from JSON, data is a dict of all incoming fields
+        if info.mode == "json" and isinstance(data, dict):
+            data.pop("extra_metadata", None)
+        return data
+
+class FFmpegRecordingMetadata(BaseModel):
+    """
+    Represents the metadata for an FFmpeg recording."""
+    list_filename: Path | None = None
+    segments: list[Path] | None = None
 
 class EventsResponse(BaseModel):
     """

@@ -19,7 +19,7 @@ from pynvr.constants import TS_FILE_RING_SECONDS
 from pynvr.file_cleaner import FileCleaner
 from pynvr.processor import FrameProcessor
 from pynvr.reader import Reader, FrameReader
-from pynvr.recorder_factory import FrameRecorderFactory
+from pynvr.recorder.recorder_factory import FrameRecorderFactory
 from pynvr.thread_safe import ThreadSafeList
 from pynvr.utils import make_readable_ts
 
@@ -173,7 +173,8 @@ class NVR:
 
     def add_recording(self, metadata_file: Path):
         """ called by recorders to add a new recording """
-        self.recordings.append(self._load_event(metadata_file=metadata_file))
+        event = self._load_event(metadata_file=metadata_file)
+        self.recordings.append(event)
 
         cutoff = ( datetime.now().timestamp()
                   - self.system_config.keep_recordings_timedelta.total_seconds())
@@ -196,7 +197,7 @@ class NVR:
 
         try:
             json_data = Path(metadata_file).read_text(encoding="utf-8")
-            recording_event = RecordingEvent.model_validate_json(json_data)
+            recording_event = RecordingEvent.model_validate_json(json_data, extra="ignore")
 
         except ValidationError:
             logger.warning(f"invalid JSON in file {metadata_file}, deleting the file")

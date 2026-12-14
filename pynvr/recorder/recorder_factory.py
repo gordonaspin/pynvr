@@ -6,7 +6,10 @@ from collections.abc import Callable
 from logging import getLogger
 from threading import Event
 
-import pynvr.recorders
+from pynvr.recorder.ffmpeg_frame_recorder import FFmpegFrameRecorder
+from pynvr.recorder.opencv_frame_recorder import OpenCVFrameRecorder
+from pynvr.recorder.avffmpeg_frame_recorder import AVFFmpegFrameRecorder
+from pynvr.recorder.ffmpeg_segment_recorder import FFmpegSegmentRecorder
 
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
@@ -16,10 +19,10 @@ class FrameRecorderFactory:
     """Factory class to create FrameRecorder instances based on the specified recorder type."""
     known_recorders = {
         # pylint: disable=used-before-assignment
-        "OpenCVFrame": pynvr.recorders.OpenCVFrameRecorder, # pyright: ignore[reportUndefinedVariable]
-        "AVFFmpegFrame": pynvr.recorders.AVFFmpegFrameRecorder, # pyright: ignore[reportUndefinedVariable]  
-        "FFmpegFrame": pynvr.recorders.FFmpegFrameRecorder, # pyright: ignore[reportUndefinedVariable]
-        "FFmpegSegment": pynvr.recorders.FFmpegSegmentRecorder, # pyright: ignore[reportUndefinedVariable]
+        "FFmpegFrame": FFmpegFrameRecorder, # pyright: ignore[reportUndefinedVariable]
+        "OpenCVFrame": OpenCVFrameRecorder, # pyright: ignore[reportUndefinedVariable]
+        "AVFFmpegFrame": AVFFmpegFrameRecorder, # pyright: ignore[reportUndefinedVariable]  
+        "FFmpegSegment": FFmpegSegmentRecorder, # pyright: ignore[reportUndefinedVariable]
     }
     @staticmethod
     def create(
@@ -34,7 +37,7 @@ class FrameRecorderFactory:
         """
         ctor = FrameRecorderFactory.known_recorders.get(
             recorder_class,
-            pynvr.recorders.AVFFmpegFrameRecorder) # pyright: ignore[reportUndefinedVariable]
+            AVFFmpegFrameRecorder) # pyright: ignore[reportUndefinedVariable]
 
         return ctor(
             camera=camera,
