@@ -439,7 +439,7 @@ def create_app(system_config: SystemConfig, nvr: NVR):
                         night=processor.camera.is_night,
                         recording=processor.camera.recording_state.recording,
                         read_fps=processor.reader.fps.as_int(),
-                        record_fps=processor.recorder.fps.as_int(),
+                        record_fps=processor.fps.as_int(),
                     )
 
                     yield SSEEvent(

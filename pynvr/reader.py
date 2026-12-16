@@ -366,7 +366,7 @@ class FrameReader(Reader):
                     timeout=self.timeout
                 )
                 if raw_full is not None:
-                    logger.debug(f"{self.camera.camera_info.name} first frame received")
+                    logger.info(f"{self.camera.camera_info.name} first frame received")
                     first_frame = False
             else:
                 # 1. Full-res frame
@@ -388,8 +388,8 @@ class FrameReader(Reader):
                 if fail_count >= 10:
                     logger.warning(
                         self.camera.camera_info.name +
-                        " full-res reader stalled" +
-                        "on first frame" if first_frame else "mid-stream" +
+                        " full-res reader stalled " +
+                        ("on first frame" if first_frame else "mid-stream") +
                         ", restarting after repeated timeouts")
                     break
 

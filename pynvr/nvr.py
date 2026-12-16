@@ -2,7 +2,6 @@
 NVR is the controlling coordinator of readers and processors
 """
 import glob
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
@@ -201,7 +200,7 @@ class NVR:
 
         except ValidationError:
             logger.warning(f"invalid JSON in file {metadata_file}, deleting the file")
-            os.remove(metadata_file)
+            metadata_file.unlink(missing_ok=True)
 
         return recording_event
 

@@ -13,15 +13,18 @@
   "formatters": {
     "production": {
       "format": "%(asctime)s.%(msecs)03d %(name)s %(levelname)s %(message)s",
-      "datefmt": "%Y-%m-%d %H:%M:%S"
+      "datefmt": "%Y-%m-%d %H:%M:%S",
+      "()": "pynvr.logger.ExtraFormatter"
     },
     "detailed": {
       "format": "%(asctime)s.%(msecs)03d %(levelname)s\t%(name)s:%(module)s.%(funcName)s.%(lineno)d\t%(message)s",
-      "datefmt": "%Y-%m-%d %H:%M:%S"
+      "datefmt": "%Y-%m-%d %H:%M:%S",
+      "()": "pynvr.logger.ExtraFormatter"
     },
     "thread detailed": {
       "format": "%(asctime)s.%(msecs)03d %(levelname)s\t%(threadName)s\t%(name)s:%(module)s.%(funcName)s.%(lineno)d\t%(message)s",
-      "datefmt": "%Y-%m-%d %H:%M:%S"
+      "datefmt": "%Y-%m-%d %H:%M:%S",
+      "()": "pynvr.logger.ExtraFormatter"
     },
     "json_formatter": {
       "()": "pynvr.logger.JSONFormatter"
@@ -51,7 +54,7 @@
     },
     "log_event_handler": {
       "class": "pynvr.logger.LogEventHandler",
-      "level": "DEBUG",
+      "level": "INFO",
       "formatter": "thread detailed",
       "filters": ["KeywordFilter"]
     }

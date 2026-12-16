@@ -12,26 +12,28 @@ from typing import override
 
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
-from pynvr.recorder.recorder import FrameRecorder
+from pynvr.recorder.recorder import Recorder
 
 logger = getLogger("pynvr.recorder")
 
 
-class FFmpegFrameRecorder(FrameRecorder):
+class FFmpegFrameRecorder(Recorder):
     """A recorder that uses FFmpeg to encode frames into a video file."""
     def __init__(
             self,
             camera: Camera,
             stop_event: Event,
             add_recording_callback: Callable,
-            recorder_config: RecorderConfig
+            recorder_config: RecorderConfig,
+            fps: int = 20
             ):
         self.name = "FFmpegFrame"
         super().__init__(
             camera=camera,
             stop_event=stop_event,
             add_recording_callback=add_recording_callback,
-            recorder_config=recorder_config
+            recorder_config=recorder_config,
+            fps=fps
         )
 
     def _async_writer_worker(self):
@@ -44,7 +46,7 @@ class FFmpegFrameRecorder(FrameRecorder):
             "-f", "rawvideo",
             "-pix_fmt", "bgr24",       # Matches OpenCV format
             "-s", f"{self.camera.resolution.width}x{self.camera.resolution.height}",
-            "-r", f"{self.fps.as_int()}",            # Framerate
+            "-r", f"{self.fps}",            # Framerate
             "-i", "-",                 # Input from Python pipe
 
             # --- Compression & Compatibility Settings ---

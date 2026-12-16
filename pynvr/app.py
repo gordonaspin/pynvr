@@ -34,7 +34,7 @@ def socket_available(host, port):
         try:
             sock.bind((host, port))
         except OSError:
-            logger.error(f"socket {host}:{port} is in use")
+            logger.warning(f"socket {host}:{port} is in use")
             return False
     return True
 
@@ -83,7 +83,7 @@ def main(
             reload=False
             )
     except CancelledError:
-        logger.debug("uvicorn server stopped")
+        logger.info("uvicorn server stopped")
     except Exception as e:
         logger.error(f"uvicorn server error {e}")
 

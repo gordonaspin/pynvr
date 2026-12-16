@@ -209,7 +209,7 @@ class CameraStatus(BaseModel):
     name: str
     state: str
     state_value: int
-    objects_dict: dict[str, list[str]]
+    objects_dict: dict[str, set[str]]
     night: bool
     recording: bool
     read_fps: int

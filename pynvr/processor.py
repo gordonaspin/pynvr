@@ -24,9 +24,10 @@ from pynvr.constants import StreamingState, KNUTH_MULTIPLIER
 from pynvr.camera.camera import Camera
 from pynvr.config.config import ProcessorConfig, ModelConfig
 from pynvr.debug_panel import draw_debug_panels
-from pynvr.recorder.recorder import FrameRecorder
+from pynvr.recorder.recorder import Recorder
 from pynvr.reader import Reader
 from pynvr.utils import (
+    RollingAverage,
     tags_to_str,
     detect_object_color,
 )
@@ -44,14 +45,14 @@ class FrameProcessor:
         processor_config: ProcessorConfig,
         camera: Camera,
         reader: Reader,
-        recorder: FrameRecorder,
+        recorder: Recorder,
         model_config: ModelConfig,
         stop_event: Event,
     ):
         self.processor_config: ProcessorConfig = processor_config
         self.camera: Camera = camera
         self.reader: Reader = reader
-        self.recorder: FrameRecorder = recorder
+        self.recorder: Recorder = recorder
         self.model: YOLO = YOLO(model_config.name)
         self.selected_classes: list[int] = []
         self.classes: dict[str, bool] = model_config.classes
@@ -73,6 +74,8 @@ class FrameProcessor:
         self.stop_event: Event = stop_event
         self.thread: Thread | None = None
         self.frame_count: int = 0
+        self.fps: RollingAverage = RollingAverage()
+
         self.streaming_state: StreamingState = StreamingState.STREAMING_INIT
         self.last_night_time_check: float = time.time()
         self.last_yolo_result = None
@@ -104,15 +107,19 @@ class FrameProcessor:
 
     def _process_frames(self):
         current_thread().name = f"{self.camera.camera_info.name}FrameProcessor"
+        start_time = None
 
         while not self.stop_event.is_set():
             # --- FRAME ACQUISITION ---
             frame_bgr = self.reader.get_frame()
             if frame_bgr is None:
+                start_time = None
+                self.frame_count = 0
                 if self.streaming_state == StreamingState.STREAMING_INIT:
                     pass
                 elif self.streaming_state == StreamingState.STREAMING_NORMAL:
                     self.streaming_state = StreamingState.STREAMING_STOPPED
+
                 continue
 
             self.streaming_state = StreamingState.STREAMING_NORMAL
@@ -127,6 +134,14 @@ class FrameProcessor:
 
             now = time.time()
             self.frame_count += 1
+            if self.frame_count == 1:
+                start_time = time.time()
+
+            delta_time = now - start_time if start_time is not None else 0
+            fps = self.frame_count / delta_time if delta_time > 0 else 0
+            if fps < 0:
+                pass
+            self.fps.update(fps)
 
             # --- ENVIRONMENT UPDATES ---
             self._update_night_day(frame_bgr, now)
@@ -156,16 +171,22 @@ class FrameProcessor:
                 dets = self.last_dets
 
             # --- BYTE TRACK UPDATE (always every frame) ---
-            self.camera.motion.update(dets, now, self.camera.is_night)
+            self.camera.motion.update(
+                dets,
+                now,
+                self.camera.is_night,
+                self.fps.as_int(),
+                self.model.names
+                )
 
             # --- Class + color metadata ---
             self._update_class_color_metadata(frame_bgr, yolo_result)
 
             # --- RECORDING LOGIC ---
             if (
-                self.recorder.fps.as_int() > 0
+                self.fps.as_int() > 0
                 and self.frame_count
-                > self.processor_config.recorder.startup_delay * self.recorder.fps.as_int()
+                > self.processor_config.recorder.startup_delay * self.fps.as_int()
             ):
                 self._update_recording_state(now)
 
@@ -310,6 +331,7 @@ class FrameProcessor:
             rec.recording_start_time = now
             motion.active_objects_dict = deepcopy(motion.classes_in_frame_dict)
             self.recorder.start_recording()
+            self.recorder.fps = self.fps.as_int()
             logger.info(
                 self.camera.camera_info.name +
                 f" recording start {tags_to_str(motion.active_objects_dict)}"
@@ -321,11 +343,13 @@ class FrameProcessor:
         if rec.recording and not rec.should_continue:
             recorder = self.recorder
             recorder.stop_recording()
+            # create new recorder instance from existing one
             self.recorder = type(recorder)(
                     camera=recorder.camera,
                     stop_event=recorder.stop_event,
                     add_recording_callback=recorder.add_recording_callback,
-                    recorder_config=recorder.recorder_config
+                    recorder_config=recorder.recorder_config,
+                    fps=self.fps.as_int()
                     )
 
             rec.recording = False
@@ -354,6 +378,7 @@ class FrameProcessor:
         # Build map: track_id → tlbr
         track_map = {t.track_id: t.tlbr for t in tracks if t.track_id in moving_ids}
 
+        matched = False
         for box in yolo_result.boxes:
             x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
             x1 = max(0, min(full_w - 1, x1))
@@ -382,10 +407,17 @@ class FrameProcessor:
             if matched_tid is None:
                 continue
 
+            matched = True
             cls_idx = int(box.cls)
             class_name = names[cls_idx]
             color = detect_object_color(roi, self.camera.is_night)
             self.camera.motion.add_class_color(class_name, color)
+
+        if len(yolo_result.boxes) > 0 and len(track_map) > 0 and not matched:
+            logger.debug(
+                f"{self.camera.camera_info.name} no moving tracks matched to YOLO boxes"
+            )
+            #self.camera.motion.add_class_color("unknown", "unknown")
 
 
     # ----------------------------------------------------------------------

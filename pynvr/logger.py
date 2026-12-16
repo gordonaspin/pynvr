@@ -26,7 +26,8 @@ from logging import (
     Filter,
     config,
     getHandlerByName,
-    INFO
+    INFO,
+    makeLogRecord
 )
 from pathlib import Path
 from types import TracebackType
@@ -274,3 +275,24 @@ class LogEventHandler(Handler):
 
         except Exception:
             self.handleError(record)
+
+STANDARD_ATTRS = set(makeLogRecord({}).__dict__.keys())
+
+class ExtraFormatter(Formatter):
+    """Custom formatter that includes extra attributes from LogRecord in the output.
+    This formatter extends the standard logging.Formatter to include any additional
+    attributes that may have been added to the LogRecord via the `extra` parameter."""
+    def format(self, record):
+    # Format the standard message first
+        base_message = super().format(record)
+
+        # Extract only the custom keys passed via 'extra'
+        extras = {
+            k: v for k, v in record.__dict__.items() if k not in STANDARD_ATTRS
+        }
+
+        if extras:
+            if "file_path" in extras and isinstance(extras["file_path"], Path):
+                return f"{base_message} {extras['file_path']}"
+
+        return base_message

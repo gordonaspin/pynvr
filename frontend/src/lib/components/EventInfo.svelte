@@ -18,6 +18,7 @@
     <div class="row"><span class="label"><b>Start:</b></span><span class="value">{event.start_fmt}</span></div>
     <div class="row"><span class="label"><b>Stop:</b></span><span class="value">{event.end_fmt}</span></div>
     <div class="row"><span class="label"><b>Duration:</b></span><span class="value">{(event.end_time - event.start_time).toFixed(1)}s</span></div>
+    <div class="row"><span class="label"><b>FPS:</b></span><span class="value">{event.fps}</span></div>
     <div class="row">
       <span class="label"><b>Tags:</b></span>
       <span class="value">

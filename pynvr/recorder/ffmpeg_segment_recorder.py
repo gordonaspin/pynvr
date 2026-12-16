@@ -15,12 +15,12 @@ from pynvr.api.types import FFmpegRecordingMetadata
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
 from pynvr.file_cleaner import FileCleaner
-from pynvr.recorder.recorder import FrameRecorder
+from pynvr.recorder.recorder import Recorder
 
 logger = getLogger("pynvr.recorder")
 
 
-class FFmpegSegmentRecorder(FrameRecorder):
+class FFmpegSegmentRecorder(Recorder):
     """
     A recorder that captures pre-existing FFmpeg segments
     from disk and merges them into a single MP4.
@@ -30,7 +30,8 @@ class FFmpegSegmentRecorder(FrameRecorder):
             camera: Camera,
             stop_event: Event,
             add_recording_callback: Callable,
-            recorder_config: RecorderConfig
+            recorder_config: RecorderConfig,
+            fps: int = 20
             ):
         self.name = "FFmpegSegment"
         self.metadata: FFmpegRecordingMetadata = FFmpegRecordingMetadata()
@@ -39,7 +40,8 @@ class FFmpegSegmentRecorder(FrameRecorder):
             camera=camera,
             stop_event=stop_event,
             add_recording_callback=add_recording_callback,
-            recorder_config=recorder_config
+            recorder_config=recorder_config,
+            fps=fps
         )
 
     @override

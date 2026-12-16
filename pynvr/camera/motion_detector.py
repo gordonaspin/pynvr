@@ -3,8 +3,9 @@ MotionDetector uses ByteTrack to track YOLO detections and compute per-track vel
 It maintains a has_moving_object state based on minimum_track_speed_pxpf and linger time.
 """
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
+from itertools import islice
 from logging import getLogger
 from threading import Lock
 
@@ -15,6 +16,7 @@ from pynvr.api.types import ConfigValue
 from pynvr.config.config import CameraConfig
 
 logger = getLogger("pynvr")
+
 
 @dataclass
 class MotionTrack:
@@ -40,6 +42,7 @@ class MotionDetector:
     - Maintain last_motion_time
     - Expose active_tracks for debug UI
     """
+
 
     def __init__(self, camera_config: CameraConfig, name: str):
         self.name = name
@@ -86,7 +89,9 @@ class MotionDetector:
         # Active ByteTrack objects for debug UI
         self.active_tracks: list[MotionTrack] = []
         self.moving_track_ids: set[int] = set()
-        self.smoothed_speeds = {}  # tid → smoothed relative speed
+        self.smoothed_speeds: dict[int, deque[float]] = defaultdict(
+            lambda: deque(maxlen=20)
+        )  # tid → ring buffer of smoothed relative speeds
 
     def create_tracker(self):
         """Recreate the BYTETracker with updated config values."""
@@ -102,11 +107,18 @@ class MotionDetector:
     # ----------------------------------------------------------------------
     # PUBLIC API
     # ----------------------------------------------------------------------
-    def update(self, yolo_dets: np.ndarray, now: float, is_night: bool):
+    def update(self,
+               yolo_dets: np.ndarray,
+               now: float,
+               is_night: bool,
+               fps: int,
+               class_names: list[str]):
         """
         Update motion state using YOLO detections and ByteTrack.
         yolo_dets: Nx6 array [x1, y1, x2, y2, score, cls]
         """
+        if fps <= 0:
+            return
 
         # Run ByteTrack
         with self.lock:
@@ -127,8 +139,12 @@ class MotionDetector:
         # 3. Track persistence (longer at night)
         linger_time = 3.0 if not is_night else 6.0
 
+        active_tids = set()
+
         for t in online_targets:
             tid = t.track_id
+            active_tids.add(tid)
+
             x1, y1, x2, y2 = t.tlbr
             cx = (x1 + x2) / 2.0
             cy = (y1 + y2) / 2.0
@@ -136,9 +152,7 @@ class MotionDetector:
             h = y2 - y1
             size = max(w, h)
 
-            speed = 0.0
-            relative_speed = 0.0
-            smooth = 0.0
+            speed = relative_speed = smooth = 0.0
 
             if tid in self.last_positions:
                 px, py = self.last_positions[tid]
@@ -148,14 +162,34 @@ class MotionDetector:
                 speed = float((dx * dx + dy * dy) ** 0.5)
                 relative_speed = float(speed / size if size > 0 else 0)
 
-                prev = self.smoothed_speeds.get(tid, 0.0)
+                history = self.smoothed_speeds[tid]
+                prev = history[-1] if history else 0.0
                 smooth = float(alpha * relative_speed + (1 - alpha) * prev)
-                self.smoothed_speeds[tid] = smooth
+                history.append(smooth)
 
-                # Night-aware motion threshold
-                if smooth > threshold:
-                    moving = True
-                    self.moving_track_ids.add(tid)
+                # Night-aware motion threshold (requires full buffer above threshold)
+                if smooth > threshold and len(history) >= fps:
+                    last_n = islice(history, len(history) - fps, None)
+
+                    if all(s > threshold for s in last_n):
+                        moving = True
+                        self.moving_track_ids.add(tid)
+                        logger.debug(
+                            f"{self.name} motion detected: tid={tid}, " +
+                            f"cls={class_names[t.cls]}, " +
+                            f"score={t.score:.2f}, " +
+                            f"size={size:.2f}, h={h:.2f}, w={w:.2f}, " +
+                            f"cx={cx:.2f}, cy={cy:.2f}, " +
+                            f"px={px:.2f}, py={py:.2f}, " +
+                            f"dx={dx:.2f}, dy={dy:.2f}, " +
+                            f"speed={speed:.2f}, "
+                            f"relative_speed={relative_speed:.4f}, " +
+                            "smooth=" +
+                            ', '.join(f"{s:.4f}" for s in islice(history, len(history) - fps, None))
+                            + ", " +
+                            f"threshold={threshold:.4f}, " +
+                            f"is_night={is_night}, fps={fps}"
+                        )
 
             self.last_positions[tid] = (cx, cy)
 
@@ -168,6 +202,12 @@ class MotionDetector:
                 relative_speed=smooth
             ))
 
+        # Prune stale tracks to prevent memory growth
+        stale_tids = set(self.last_positions.keys()) - active_tids
+        for tid in stale_tids:
+            self.last_positions.pop(tid, None)
+            self.smoothed_speeds.pop(tid, None)
+
         self.active_tracks = active_tracks
 
         # Night-aware persistence
@@ -176,7 +216,6 @@ class MotionDetector:
             self.has_moving_object = True
         else:
             self.has_moving_object = (now - self.last_motion_time) < linger_time
-
 
     # ----------------------------------------------------------------------
     # CLASS + COLOR METADATA
@@ -195,15 +234,18 @@ class MotionDetector:
         Called by FrameProcessor during recording.
         """
         for cls, colors in self.classes_in_frame_dict.items():
-            self.active_objects_dict[cls].update(colors)
+            with self.lock:
+                self.active_objects_dict[cls].update(colors)
 
     def reset_active_objects(self):
         """Called when recording stops."""
-        self.active_objects_dict.clear()
+        with self.lock:
+            self.active_objects_dict.clear()
 
     def get_active_objects(self):
         """Return a dict of active objects for the current recording."""
-        return {k: list(v) for k, v in self.active_objects_dict.items()}
+        with self.lock:
+            return {k: set(v) for k, v in self.active_objects_dict.items()}
 
     # ----------------------------------------------------------------------
     # DEBUG / INSPECTION
@@ -217,6 +259,6 @@ class MotionDetector:
                 vars(t)
                 for t in self.active_tracks
             ],
-            "classes_in_frame": {k: list(v) for k, v in self.classes_in_frame_dict.items()},
-            "active_objects": {k: list(v) for k, v in self.active_objects_dict.items()},
+            "classes_in_frame": {k: set(v) for k, v in self.classes_in_frame_dict.items()},
+            "active_objects": {k: set(v) for k, v in self.active_objects_dict.items()},
         }

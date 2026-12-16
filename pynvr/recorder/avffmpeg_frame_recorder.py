@@ -9,32 +9,43 @@ from collections.abc import Callable
 from logging import getLogger
 from threading import Event, current_thread
 from typing import override
+import warnings
 
 import av
 
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
 from pynvr.utils import make_readable_ts
-from pynvr.recorder.recorder import FrameRecorder
+from pynvr.recorder.recorder import Recorder
+
+warnings.filterwarnings(
+    "ignore",
+    message=(
+        r".*The libvpx encoder did not use these options: \{'partitions':"
+        r" '0'\}.*"
+    ),
+    category=Warning,
+)
 
 logger = getLogger("pynvr.recorder")
 
-
-class AVFFmpegFrameRecorder(FrameRecorder):
+class AVFFmpegFrameRecorder(Recorder):
     """A recorder that uses PyAV (FFmpeg bindings) to encode frames into a video file."""
     def __init__(
             self,
             camera: Camera,
             stop_event: Event,
             add_recording_callback: Callable,
-            recorder_config: RecorderConfig
+            recorder_config: RecorderConfig,
+            fps: int = 20
             ):
         self.name = "AVFFmpegFrame"
         super().__init__(
             camera=camera,
             stop_event=stop_event,
             add_recording_callback=add_recording_callback,
-            recorder_config=recorder_config
+            recorder_config=recorder_config,
+            fps=fps
         )
 
     def _async_writer_worker(self):
@@ -55,7 +66,7 @@ class AVFFmpegFrameRecorder(FrameRecorder):
                     "movflags": "faststart",
                 }
             )
-            stream = output.add_stream("libx264", rate=self.fps.as_int())
+            stream = output.add_stream("libx264", rate=self.fps)
             log_file.write("libx264 stream added\n")
             stream.options = {
                 "preset": "ultrafast",

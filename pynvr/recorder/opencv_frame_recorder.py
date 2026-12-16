@@ -14,26 +14,29 @@ import cv2
 
 from pynvr.camera.camera import Camera
 from pynvr.config.config import RecorderConfig
-from pynvr.recorder.recorder import FrameRecorder
+from pynvr.recorder.recorder import Recorder
 
 logger = getLogger("pynvr.recorder")
 
 
-class OpenCVFrameRecorder(FrameRecorder):
+class OpenCVFrameRecorder(Recorder):
     """A recorder that uses OpenCV to encode frames into a video file."""
     def __init__(
             self,
             camera: Camera,
             stop_event: Event,
             add_recording_callback: Callable,
-            recorder_config: RecorderConfig
+            recorder_config: RecorderConfig,
+            fps: int = 20
             ):
         self.name = "OpenCVFrame"
         super().__init__(
             camera=camera,
             stop_event=stop_event,
             add_recording_callback=add_recording_callback,
-            recorder_config=recorder_config)
+            recorder_config=recorder_config,
+            fps=fps
+        )
 
     def _async_writer_worker(self):
         """Background thread that continuously drains the queue and writes to disk."""
@@ -43,7 +46,7 @@ class OpenCVFrameRecorder(FrameRecorder):
         video_writer = cv2.VideoWriter(
             self.temporary_media_filename,
             fourcc,
-            self.fps.as_int(),
+            self.fps,
             (self.camera.resolution.width, self.camera.resolution.height)
             )
 
@@ -95,7 +98,7 @@ class OpenCVFrameRecorder(FrameRecorder):
                 # Wait for completion and capture outputs
                 process.communicate()
                 if process.returncode != 0:
-                    logger.debug("ffmpeg Error in OpenCVFrameRecorder")
+                    logger.error("ffmpeg Error in OpenCVFrameRecorder")
 
                 self.temporary_media_filename.unlink(missing_ok=True)
 

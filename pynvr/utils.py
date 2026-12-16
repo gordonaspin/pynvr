@@ -3,7 +3,6 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime
 from logging import getLogger
-from math import sqrt
 
 import cv2
 import numpy as np
@@ -90,59 +89,65 @@ def detect_object_color(roi_bgr, is_night: bool):
     return detect_object_color_day(roi_bgr)
 
 
-def detect_object_color_day(roi_bgr, k=2):
-    """ detect color of object in region """
+def detect_object_color_day(
+    roi_bgr: np.ndarray, k: int = 3, crop: bool = True
+) -> str:
+    """Detect dominant color of a vehicle/object in daylight."""
     if roi_bgr is None or roi_bgr.size == 0:
         return "unknown"
 
-    # Smooth noise
+    h, w = roi_bgr.shape[:2]
+    if crop and h > 15 and w > 15:
+        roi_bgr = roi_bgr[
+            int(h * 0.30): int(h * 0.85), int(w * 0.15): int(w * 0.85)
+        ]
+
+    # Downsample large ROIs so k-means runs in <1ms
+    if roi_bgr.shape[0] > 64 or roi_bgr.shape[1] > 64:
+        roi_bgr = cv2.resize(roi_bgr, (64, 64), interpolation=cv2.INTER_AREA)
+
     roi = cv2.GaussianBlur(roi_bgr, (5, 5), 0)
 
-    # Convert to true LAB
+    # Convert to True CIE LAB and normalize to [0, 1] / [-1, 1] for balanced k-means
     lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab[:, :, 0] *= 100.0 / 255.0
     lab[:, :, 1] -= 128.0
     lab[:, :, 2] -= 128.0
 
-    # Normalize LAB for k-means stability
     lab_norm = np.empty_like(lab)
-    lab_norm[:, :, 0] = lab[:, :, 0] / 100.0      # L 0–100
-    lab_norm[:, :, 1] = lab[:, :, 1] / 128.0      # a -128–128
-    lab_norm[:, :, 2] = lab[:, :, 2] / 128.0      # b -128–128
+    lab_norm[:, :, 0] = lab[:, :, 0] / 100.0
+    lab_norm[:, :, 1] = lab[:, :, 1] / 128.0
+    lab_norm[:, :, 2] = lab[:, :, 2] / 128.0
 
     pixels = lab_norm.reshape((-1, 3))
-
-    # K-means clustering
     _, labels, centers = cv2.kmeans(
-        pixels.astype(np.float32), k, None,
-        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0),
+        pixels,
+        k,
+        None,
+        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.01),
         3,
-        cv2.KMEANS_PP_CENTERS
+        cv2.KMEANS_PP_CENTERS,
     )
 
     counts = np.bincount(labels.flatten())
     total = counts.sum()
 
-    # Sort clusters by size
-    idxs = np.argsort(-counts)
-
-    for idx in idxs:
-        if counts[idx] < 0.05 * total:
+    for idx in np.argsort(-counts):
+        if counts[idx] < 0.10 * total:
             continue
 
-        # Convert normalized center back to LAB
-        lab = centers[idx][0] * 100.0
-        a = centers[idx][1] * 128.0
-        b = centers[idx][2] * 128.0
-        lab_color = np.array([lab, a, b], dtype=np.float32)
+        lab_color = np.array(
+            [
+                centers[idx][0] * 100.0,
+                centers[idx][1] * 128.0,
+                centers[idx][2] * 128.0,
+            ],
+            dtype=np.float32,
+        )
 
-        # Remove specular highlights
-        if lab > 95 and abs(a) < 5 and abs(b) < 5:
+        # Skip pure blown-out sun glare
+        if lab_color[0] > 96.0 and abs(lab_color[1]) < 5.0 and abs(lab_color[2]) < 5.0:
             continue
-
-        # Merge low-chroma colors
-        chroma = np.sqrt(a*a + b*b)
-        if chroma < 8:
-            return "gray"
 
         name = classify_color_lab(lab_color)
         if name != "unknown":
@@ -151,117 +156,111 @@ def detect_object_color_day(roi_bgr, k=2):
     return "unknown"
 
 
-def detect_object_color_night(roi_bgr):
-    """ detect color of region at night """
-    gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
-    mean = float(np.mean(gray))
+#pylint: disable=too-many-return-statements
+def detect_object_color_night(roi_bgr: np.ndarray) -> str:
+    """Detect vehicle brightness/color at night using outlier-resistant percentiles."""
+    if roi_bgr is None or roi_bgr.size == 0:
+        return "unknown"
 
-    # IR reflection → white
-    b, g, r = cv2.split(roi_bgr.astype(np.float32))
-    chroma = np.mean(np.abs(r - g)) + np.mean(np.abs(g - b))
-    if mean > 170 and chroma < 10:
+    h, w = roi_bgr.shape[:2]
+    if h > 15 and w > 15:
+        cropped = roi_bgr[
+            int(h * 0.35): int(h * 0.80), int(w * 0.20): int(w * 0.80)
+        ]
+    else:
+        cropped = roi_bgr
+
+    gray = cv2.cvtColor(cropped, cv2.COLOR_BGR2GRAY)
+
+    # Filter out blown-out glare (headlights, retroreflective plates, IR hotspots)
+    valid_pixels = gray[gray < 235]
+    if valid_pixels.size == 0:
         return "white"
 
-    if mean < 40:
+    median_lum = float(np.median(valid_pixels))
+
+    # Check if camera captures visible color under streetlights
+    b, g, r = cv2.split(cropped.astype(np.float32))
+    chroma = float(np.mean(np.abs(r - g) + np.abs(g - b)))
+
+    if chroma > 22.0 and median_lum > 45.0:
+        return detect_object_color_day(cropped, k=3, crop=False)
+
+    # Monochrome / IR Brightness Classification
+    if median_lum < 45.0:
         return "black"
-
-    if mean < 120:
+    if median_lum < 115.0:
         return "gray"
-
+    if median_lum < 165.0:
+        return "silver"
     return "white"
+
 
 #pylint: disable=too-many-return-statements
 #pylint: disable=too-many-branches
-def classify_color_lab(lab_color):
-    """ classify the LAB color """
-    # -----------------------------------------
-    # Reference LAB colors (approximate swatches)
-    # -----------------------------------------
-    ref_colors = {
-        # --- Primary automotive colors ---
-        "red":      np.array([53,   80,   67]),
-        "blue":     np.array([32,   79, -108]),
-        "green":    np.array([87,  -86,   83]),
-        "yellow":   np.array([97,  -21,   94]),
-        "orange":   np.array([65,   45,   70]),
-        "purple":   np.array([60,   98,  -60]),
-        "pink":     np.array([75,   25,   -5]),
-        "cyan":     np.array([91,  -48,  -14]),
+# Module-level constant: calibrated to realistic outdoor automotive paint in CIE LAB
+REF_COLORS = {
+    "red": np.array([48.0, 62.0, 45.0], dtype=np.float32),
+    "blue": np.array([42.0, 10.0, -52.0], dtype=np.float32),
+    "green": np.array([55.0, -45.0, 38.0], dtype=np.float32),
+    "yellow": np.array([85.0, -8.0, 75.0], dtype=np.float32),
+    "orange": np.array([62.0, 42.0, 58.0], dtype=np.float32),
+    "purple": np.array([45.0, 48.0, -38.0], dtype=np.float32),
+    "pink": np.array([72.0, 32.0, -5.0], dtype=np.float32),
+    "cyan": np.array([75.0, -35.0, -18.0], dtype=np.float32),
+    "lime": np.array([78.0, -48.0, 62.0], dtype=np.float32),
+    "teal": np.array([52.0, -32.0, -12.0], dtype=np.float32),
+}
 
-        # --- Earth tones ---
-        "brown":    np.array([40,   15,   20]),
-        "beige":    np.array([78,    0,   18]),
-        "tan":      np.array([70,    5,   30]),
+def classify_color_lab(lab_color: np.ndarray) -> str:
+    """Classify a CIE LAB color [L: 0..100, a: -128..127, b: -128..127]."""
+    lightness, a, b = float(lab_color[0]), float(
+        lab_color[1]), float(lab_color[2])
+    chroma = float(np.hypot(a, b))
 
-        # --- Metallics ---
-        "silver":   np.array([82,    0,    0]),
-        "gold":     np.array([75,    5,   55]),
-
-        # --- Additional useful colors ---
-        "lime":     np.array([90,  -70,   80]),
-        "teal":     np.array([60,  -40,  -10]),
-        "navy":     np.array([20,   10,  -40]),
-    }
-
-    lab, a, b = lab_color
-    chroma = sqrt(a*a + b*b)
-
-    # -----------------------------------------
-    # Neutral colors
-    # -----------------------------------------
-    if lab < 35:
+    # 1. Very dark colors
+    if lightness < 35.0:
         return "black"
 
-    if chroma < 10:
-        if lab > 75:
+    # 2. Achromatic neutrals (low chroma)
+    if chroma < 10.0:
+        if lightness > 80.0:
             return "white"
-        if lab > 40:
+        if lightness > 45.0:
             return "light_gray"
         return "gray"
 
-    # -----------------------------------------
-    # Blue safeguard (fixes blue→brown)
-    # -----------------------------------------
-    # Dark + negative b = blue/navy
-    if lab < 55 and b < -5:
+    # 3. Dark/mid blues (prevents dark blue from drifting into brown/gray)
+    if lightness < 55.0 and b < -8.0:
         return "blue"
 
-    # -----------------------------------------
-    # Metallics
-    # -----------------------------------------
-    # Silver: mid‑L, low chroma
-    if 55 < lab < 110 and chroma < 22:
+    # 4. Metallics (silver sits below bright white; gold has warm yellow-brown chroma)
+    if 55.0 <= lightness <= 82.0 and chroma < 18.0:
         return "silver"
 
-    # Gold: warm b channel + moderate chroma
-    if 55 < lab < 110 and 22 <= chroma < 45 and b > 15:
+    if 55.0 <= lightness <= 85.0 and 22.0 <= chroma < 45.0 and b > 18.0:
         return "gold"
 
-    # -----------------------------------------
-    # Earth tones (corrected boundaries)
-    # -----------------------------------------
-    if 35 < lab < 80 and 12 < chroma < 40:
-        # Brown must have positive b (fixes blue→brown)
-        if 0 <= b <= 10:
+    # 5. Earth tones (low-to-moderate chroma warm hues)
+    if 35.0 <= lightness <= 82.0 and 10.0 <= chroma < 40.0 and b >= 0.0:
+        if a > 0.0 and b <= 15.0:
             return "brown"
-        if 10 < b <= 25:
+        if lightness > 68.0 and b <= 25.0:
             return "beige"
-        if b > 25:
+        if b > 15.0:
             return "tan"
 
-    # -----------------------------------------
-    # Standard colors (LAB distance)
-    # -----------------------------------------
-    best = None
-    best_dist = 1e9
+    # 6. Vivid / chromatic automotive hues (nearest neighbor in LAB)
+    best_name = "unknown"
+    best_dist = float("inf")
 
-    for name, ref in ref_colors.items():
-        dist = np.linalg.norm(lab_color - ref)
+    for name, ref in REF_COLORS.items():
+        dist = float(np.linalg.norm(lab_color - ref))
         if dist < best_dist:
             best_dist = dist
-            best = name
+            best_name = name
 
-    return best
+    return best_name
 
 
 def tlbr_to_tlwh(box):
