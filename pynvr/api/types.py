@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Union
 
 from annotated_types import Ge, Le, MultipleOf
-from pydantic import BaseModel, ConfigDict, SerializeAsAny, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, ValidationInfo, model_validator
 
 class ConfigValue(BaseModel):
     """ Class representing a configuration slider """
@@ -114,16 +114,19 @@ class RecordingEvent(BaseModel):
     end_fmt: str | None = None
     duration_fmt: str | None = None
 
+    sequence: int = Field(default=-1, exclude=True)
+
     motion: dict | None = None
     extra_metadata: SerializeAsAny[BaseModel] | None = None
 
     @model_validator(mode="before")
     @classmethod
-    def ignore_extra_metadata_on_load(cls, data: Any, info: ValidationInfo) -> Any:
-        """ Ignore extra_metadata when loading from JSON """
+    def ignore_fields_on_load(cls, data: Any, info: ValidationInfo) -> Any:
+        """ Ignore extra_metadata and motion when loading from JSON """
         # When loading from JSON, data is a dict of all incoming fields
         if info.mode == "json" and isinstance(data, dict):
             data.pop("extra_metadata", None)
+            data.pop("motion", None)
         return data
 
 class FFmpegRecordingMetadata(BaseModel):

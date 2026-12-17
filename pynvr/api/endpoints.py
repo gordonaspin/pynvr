@@ -417,7 +417,8 @@ def create_app(system_config: SystemConfig, nvr: NVR):
 
     async def event_generator(request: Request):
         last_log_time = time.time()
-        last_recording_time = time.time()
+        last_sequence = nvr.last_sequence
+        logger.debug(f"Starting SSE event generator with last_sequence={last_sequence}")
 
         try:
             while True:
@@ -462,19 +463,17 @@ def create_app(system_config: SystemConfig, nvr: NVR):
                 last_log_time = time.time()
 
                 # RECORDINGS
-                recordings = list(nvr.recordings)
-                if last_recording_time is not None:
-                    start_times = [recording.start_time for recording in recordings]
-                    index = bisect.bisect_right(start_times, last_recording_time)
-                    recordings = recordings[index:]
+                with nvr.recordings._lock:
+                    for recording_event in nvr.recordings._list:
+                        if recording_event.sequence <= last_sequence:
+                            continue
 
-                for recording_event in recordings:
-                    yield SSEEvent(
-                        type="newEvent",
-                        data=recording_event).to_sse()
+                        last_sequence = recording_event.sequence
 
-                if recordings:
-                    last_recording_time = recordings[-1].start_time
+                        yield SSEEvent(
+                            type="newEvent",
+                            data=recording_event
+                        ).to_sse()
 
                 await asyncio.sleep(1.0)
 

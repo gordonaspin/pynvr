@@ -5,6 +5,7 @@ import glob
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from itertools import count
 from logging import getLogger
 from pathlib import Path
 from threading import Event
@@ -38,6 +39,8 @@ class NVR:
         self.frame_readers: dict[str, Reader] = {}
         self.processors: dict[str, FrameProcessor] = {}
         self.recordings: ThreadSafeList = ThreadSafeList()
+        self.recording_sequence = count(start=0, step=1)
+        self.last_sequence: int = -1
 
         camera_resolutions = self.get_camera_resolutions(
             camera_configs=system_config.cameras,
@@ -173,13 +176,14 @@ class NVR:
     def add_recording(self, metadata_file: Path):
         """ called by recorders to add a new recording """
         event = self._load_event(metadata_file=metadata_file)
-        self.recordings.append(event)
-
         cutoff = ( datetime.now().timestamp()
                   - self.system_config.keep_recordings_timedelta.total_seconds())
-
         #pylint: disable=protected-access
         with self.recordings._lock:
+            event.sequence = next(self.recording_sequence)
+            self.last_sequence = event.sequence
+            self.recordings.append(event)
+
             lst = self.recordings._list
 
             idx = 0
@@ -213,14 +217,19 @@ class NVR:
                 for f in glob.glob(f"{camera.camera_info.metadata_dir}/*.json"):
                     try:
                         event = self._load_event(Path(f))
+ 
                         if event:
                             events.append(event)
 
                     except FileNotFoundError:
                         pass # it's possible a clean-up job whacked the file
 
-        # Sort globally by start_time
+        # Sort globally by start_time and assign sequence numbers
         events.sort(key=lambda e: e.start_time)
+        for event in events:
+            event.sequence = next(self.recording_sequence)
+            self.last_sequence = event.sequence
+
         self.recordings.extend(events)
 
         logger.debug(f"loaded {len(events)} events in {(time.time() - start):.2f} seconds")
